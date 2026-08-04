@@ -1,9 +1,16 @@
 import { createClient, createAccount } from "genlayer-js";
 import { studionet } from "genlayer-js/chains";
 import { TransactionStatus } from "genlayer-js/types";
+import type { WalletClient } from "viem";
 import { CONTRACT_ADDRESS } from "./chain";
 
 type Hex = `0x${string}`;
+type ConnectedWallet = WalletClient & {
+  account: { address: Hex };
+  transport: {
+    request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
+  };
+};
 const TIMEOUT_MS = 240_000;
 
 // ── Domain vocabulary ───────────────────────────────────────────────────────
@@ -125,8 +132,25 @@ export interface Counts {
 function readClient() {
   return createClient({ chain: studionet, account: createAccount() });
 }
-function writeClient(account: Hex) {
-  return createClient({ chain: studionet, account });
+function requireConnectedWallet(wallet: WalletClient | undefined): ConnectedWallet {
+  if (!wallet?.account?.address) {
+    throw new Error("Connect a wallet before sending a transaction.");
+  }
+  if (typeof wallet.transport?.request !== "function") {
+    throw new Error("Connected wallet does not expose an EIP-1193 request signer.");
+  }
+  return wallet as ConnectedWallet;
+}
+function writeClient(wallet: WalletClient | undefined) {
+  const signer = requireConnectedWallet(wallet);
+  return createClient({
+    chain: studionet,
+    account: signer.account.address,
+    provider: {
+      request: (args: { method: string; params?: unknown[] }) =>
+        signer.transport.request(args),
+    },
+  });
 }
 
 async function waitAccepted(client: any, hash: Hex) {
@@ -206,8 +230,8 @@ export function requiredChallengeBondWei(matchingWei: string | bigint): bigint {
 }
 
 // ── WRITES ───────────────────────────────────────────────────────────────---
-export async function registerCharity(account: Hex, name: string): Promise<void> {
-  const wc = writeClient(account);
+export async function registerCharity(wallet: WalletClient | undefined, name: string): Promise<void> {
+  const wc = writeClient(wallet);
   const h = (await wc.writeContract({
     address: CONTRACT_ADDRESS as Hex,
     functionName: "register_charity",
@@ -218,11 +242,11 @@ export async function registerCharity(account: Hex, name: string): Promise<void>
 }
 
 export async function fundMatching(
-  account: Hex,
+  wallet: WalletClient | undefined,
   name: string,
   matchingWei: bigint
 ): Promise<number> {
-  const wc = writeClient(account);
+  const wc = writeClient(wallet);
   const h = (await wc.writeContract({
     address: CONTRACT_ADDRESS as Hex,
     functionName: "fund_matching",
@@ -235,12 +259,12 @@ export async function fundMatching(
 }
 
 export async function submitReports(
-  account: Hex,
+  wallet: WalletClient | undefined,
   dossierId: number,
   reportsText: string,
   evidenceUrls: string
 ): Promise<void> {
-  const wc = writeClient(account);
+  const wc = writeClient(wallet);
   const h = (await wc.writeContract({
     address: CONTRACT_ADDRESS as Hex,
     functionName: "submit_reports",
@@ -250,8 +274,8 @@ export async function submitReports(
   await waitAccepted(wc, h);
 }
 
-export async function audit(account: Hex, dossierId: number): Promise<void> {
-  const wc = writeClient(account);
+export async function audit(wallet: WalletClient | undefined, dossierId: number): Promise<void> {
+  const wc = writeClient(wallet);
   const h = (await wc.writeContract({
     address: CONTRACT_ADDRESS as Hex,
     functionName: "audit",
@@ -262,12 +286,12 @@ export async function audit(account: Hex, dossierId: number): Promise<void> {
 }
 
 export async function attestPeer(
-  account: Hex,
+  wallet: WalletClient | undefined,
   dossierId: number,
   opinionPct: number,
   text: string
 ): Promise<number> {
-  const wc = writeClient(account);
+  const wc = writeClient(wallet);
   const h = (await wc.writeContract({
     address: CONTRACT_ADDRESS as Hex,
     functionName: "attest_peer",
@@ -279,8 +303,8 @@ export async function attestPeer(
   return c.nextAttestationId - 1;
 }
 
-export async function blendAttestations(account: Hex, dossierId: number): Promise<void> {
-  const wc = writeClient(account);
+export async function blendAttestations(wallet: WalletClient | undefined, dossierId: number): Promise<void> {
+  const wc = writeClient(wallet);
   const h = (await wc.writeContract({
     address: CONTRACT_ADDRESS as Hex,
     functionName: "blend_attestations",
@@ -290,8 +314,8 @@ export async function blendAttestations(account: Hex, dossierId: number): Promis
   await waitAccepted(wc, h);
 }
 
-export async function release(account: Hex, dossierId: number): Promise<void> {
-  const wc = writeClient(account);
+export async function release(wallet: WalletClient | undefined, dossierId: number): Promise<void> {
+  const wc = writeClient(wallet);
   const h = (await wc.writeContract({
     address: CONTRACT_ADDRESS as Hex,
     functionName: "release",
@@ -302,12 +326,12 @@ export async function release(account: Hex, dossierId: number): Promise<void> {
 }
 
 export async function challengeDossier(
-  account: Hex,
+  wallet: WalletClient | undefined,
   dossierId: number,
   rationale: string,
   bondWei: bigint
 ): Promise<number> {
-  const wc = writeClient(account);
+  const wc = writeClient(wallet);
   const h = (await wc.writeContract({
     address: CONTRACT_ADDRESS as Hex,
     functionName: "challenge_dossier",
@@ -320,8 +344,8 @@ export async function challengeDossier(
   return c.nextDossierId; // best-effort; UI refreshes via lists
 }
 
-export async function resolveChallenge(account: Hex, challengeId: number): Promise<void> {
-  const wc = writeClient(account);
+export async function resolveChallenge(wallet: WalletClient | undefined, challengeId: number): Promise<void> {
+  const wc = writeClient(wallet);
   const h = (await wc.writeContract({
     address: CONTRACT_ADDRESS as Hex,
     functionName: "resolve_challenge",
@@ -331,8 +355,8 @@ export async function resolveChallenge(account: Hex, challengeId: number): Promi
   await waitAccepted(wc, h);
 }
 
-export async function advanceEpoch(account: Hex): Promise<void> {
-  const wc = writeClient(account);
+export async function advanceEpoch(wallet: WalletClient | undefined): Promise<void> {
+  const wc = writeClient(wallet);
   const h = (await wc.writeContract({
     address: CONTRACT_ADDRESS as Hex,
     functionName: "advance_epoch",
@@ -342,8 +366,8 @@ export async function advanceEpoch(account: Hex): Promise<void> {
   await waitAccepted(wc, h);
 }
 
-export async function setAdmin(account: Hex, newAdmin: string): Promise<void> {
-  const wc = writeClient(account);
+export async function setAdmin(wallet: WalletClient | undefined, newAdmin: string): Promise<void> {
+  const wc = writeClient(wallet);
   const h = (await wc.writeContract({
     address: CONTRACT_ADDRESS as Hex,
     functionName: "set_admin",

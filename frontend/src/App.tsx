@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
-import { useAccount } from "wagmi";
+import { useAccount, useWalletClient } from "wagmi";
 import {
   SealIcon,
   GavelIcon,
@@ -50,6 +50,7 @@ const short = (h: string) => (h ? `${h.slice(0, 6)}…${h.slice(-4)}` : "—");
 
 export function App() {
   const { address, isConnected } = useAccount();
+  const { data: walletClient } = useWalletClient();
   const acct = address as Hex | undefined;
 
   const [entered, setEntered] = useState(false);
@@ -159,7 +160,7 @@ export function App() {
     challGen !== "" && challBondWei >= challMinBondWei && challMinBondWei > 0n;
 
   const need = (msg: string) => {
-    if (!isConnected || !acct) {
+    if (!isConnected || !acct || !walletClient) {
       setErr(msg);
       return true;
     }
@@ -333,7 +334,7 @@ export function App() {
                 onClick={() =>
                   need("Connect a wallet first.") ||
                   run("Register charity", () =>
-                    svc.registerCharity(acct!, regName)
+                    svc.registerCharity(walletClient, regName)
                   )
                 }
               >
@@ -361,7 +362,7 @@ export function App() {
                 disabled={!!busy || !isConnected}
                 onClick={() =>
                   need("Connect a wallet first.") ||
-                  run("Advance epoch", () => svc.advanceEpoch(acct!))
+                  run("Advance epoch", () => svc.advanceEpoch(walletClient))
                 }
               >
                 <ArrowsClockwiseIcon size={15} weight="bold" /> Advance epoch
@@ -380,7 +381,7 @@ export function App() {
                 disabled={!!busy || !newAdmin.trim()}
                 onClick={() =>
                   need("Connect a wallet first.") ||
-                  run("Set admin", () => svc.setAdmin(acct!, newAdmin.trim()))
+                  run("Set admin", () => svc.setAdmin(walletClient, newAdmin.trim()))
                 }
               >
                 Rotate
@@ -683,7 +684,7 @@ export function App() {
                           need("Connect a wallet first.") ||
                           run("Fund matching", async () => {
                             await svc.fundMatching(
-                              acct!,
+                              walletClient,
                               fundName,
                               svc.genToWei(fundGen)
                             );
@@ -740,7 +741,7 @@ export function App() {
                           need("Connect a wallet first.") ||
                           run("Submit reports", () =>
                             svc.submitReports(
-                              acct!,
+                              walletClient,
                               Number(reportDid),
                               reportText,
                               evidenceUrls
@@ -756,7 +757,7 @@ export function App() {
                         onClick={() =>
                           need("Connect a wallet first.") ||
                           run("Audit", () =>
-                            svc.audit(acct!, Number(reportDid))
+                            svc.audit(walletClient, Number(reportDid))
                           )
                         }
                       >
@@ -811,7 +812,7 @@ export function App() {
                           need("Connect a wallet first.") ||
                           run("Attest", async () => {
                             await svc.attestPeer(
-                              acct!,
+                              walletClient,
                               Number(attestDid),
                               attestPct,
                               attestText
@@ -846,7 +847,7 @@ export function App() {
                         onClick={() =>
                           need("Connect a wallet first.") ||
                           run("Blend", () =>
-                            svc.blendAttestations(acct!, Number(blendDid))
+                            svc.blendAttestations(walletClient, Number(blendDid))
                           )
                         }
                       >
@@ -858,7 +859,7 @@ export function App() {
                         onClick={() =>
                           need("Connect a wallet first.") ||
                           run("Release", () =>
-                            svc.release(acct!, Number(blendDid))
+                            svc.release(walletClient, Number(blendDid))
                           )
                         }
                       >
@@ -977,7 +978,7 @@ export function App() {
                               onClick={() =>
                                 need("Connect a wallet to resolve.") ||
                                 run("Resolve challenge", () =>
-                                  svc.resolveChallenge(acct!, c.id)
+                                  svc.resolveChallenge(walletClient, c.id)
                                 )
                               }
                             >
@@ -1041,7 +1042,7 @@ export function App() {
                     need("Connect a wallet first.") ||
                     run("Challenge", async () => {
                       await svc.challengeDossier(
-                        acct!,
+                        walletClient,
                         Number(challDid),
                         challRationale,
                         challBondWei

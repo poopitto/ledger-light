@@ -7,7 +7,7 @@ export const GENLAYER_CHAIN_ID = Number(import.meta.env.VITE_CHAIN_ID ?? 61999);
 export const GENLAYER_RPC_URL =
   import.meta.env.VITE_RPC_URL ?? "https://studio.genlayer.com/api";
 export const CONTRACT_ADDRESS = (import.meta.env.VITE_CONTRACT_ADDRESS ??
-  "0xA0B298C876137a5F7C53E41cC8AF090aB5889AE0") as `0x${string}`;
+  "0xA3f3425518dC9BEb8c79073D93f83252cEEC0480") as `0x${string}`;
 
 export const genLayerStudionet = defineChain({
   id: GENLAYER_CHAIN_ID,

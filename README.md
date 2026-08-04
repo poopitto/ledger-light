@@ -1,85 +1,128 @@
 # Almsledger
 
-Reputation-graph audit for charity financial reports on [GenLayer](https://genlayer.com). A charity opens a dossier with a matching bond; an objective LLM scores the report's overhead, peer charities attest for or against it weighted by their own on-chain reputation, and the two signals blend under validator consensus into a final efficiency score that a challenge window and whistleblower bounty can still overturn.
+**A reputation economy for charitable overhead — where the crowd weighs in before matching funds move.**
 
-## How it works
+Open the ledger: **[https://poopitto.github.io/ledger-light/](https://poopitto.github.io/ledger-light/)**
 
-Before any matching payout, the contract requires 2-3 independent public HTTPS
-sources. Every validator fetches those pages inside GenVM, compares them with the
-submitted report, and must agree that the material claims are corroborated.
-Uncorroborated dossiers are forced to a zero efficiency signal and `release`
-rejects them explicitly.
+## Why reputation has to be priced
 
-1. Register a charity profile (it starts at 500/1000 reputation) and fund a dossier with a GEN matching bond.
-2. Submit the financial report. An objective LLM audit returns an overhead percentage and maps it to a 0–1000 efficiency score.
-3. Peer charities attest for or against the report; each attestation is weighted by the attester's own reputation, frozen at signing time.
-4. Blend: the final score fuses the LLM reading (60%) with the reputation-weighted attestation tally (40%); the ruling sets the charity's and attesters' reputation gains and losses.
-5. Release or challenge: an efficient verdict releases the matching after a 3-epoch window, within which a whistleblower can bond 10% to force a re-audit and collect the bond plus a 15% bounty if the ruling overturns.
+Donations are scarce and donor attention is scarcer. A charity files a polished financial report, and the people who read it have no cheap way to know whether the overhead figure is real, which peer organizations in the sector would vouch for it, or whether anybody is still watching after the funds arrive. Almsledger treats that gap as a pricing problem rather than a policing one. Every participant carries an on-chain reputation score that they must stake to be heard, and every verdict is a blend of an objective audit with the sector's own reputation-weighted opinions. Corrupting the ledger would mean corrupting the external evidence and the crowd at the same time.
 
-## Architecture
+## The economy in one table
 
-```
-backend/ledger-light.py   GenLayer Intelligent Contract (Python, runs on the GenVM)
-frontend/                 React + Vite + TypeScript dashboard (genlayer-js)
-```
+Reputation is a 0–1000 basis-point score. A house registers at a neutral 500 and every event below moves it. An attester must hold at least 100 reputation to have a say, and an attestation's weight is frozen at the attester's score on the moment it is signed.
 
-A single 0–1000 score carries both the LLM's objective overhead reading and the reputation-weighted peer tally, so one number drives the ruling, the matching release, and every reputation adjustment, and the contract keeps the full dossier and attestation history on-chain for the dashboard to read.
+| Event | Reputation move |
+| --- | --- |
+| Charity ruled EFFICIENT | +40 |
+| Charity ruled WASTEFUL | −60 |
+| Charity overturned by a challenge | −250 |
+| Attester aligned with the final verdict | +25 |
+| Attester misaligned with the final verdict | −25 |
+| Attestation reputation floor | 100 |
+| Reputation ceiling | 1000 |
 
-## Live deployment
+An attestation is therefore not a rubber stamp: it is a bet with a price. Attesters who back the verdict gain standing; those who back a wrong ruling lose standing, so the graph that emerges is a self-correcting web rather than a static directory.
 
-- **Network**: GenLayer Studionet (chain id 61999)
-- **Contract**: `0xA0B298C876137a5F7C53E41cC8AF090aB5889AE0`
-- **App**: https://poopitto.github.io/ledger-light/
+## A dossier's life
+
+The dashboard presents the whole journey as four moves a connected wallet can make.
+
+1. **Fund.** A registered charity opens a dossier by naming the campaign and posting a GEN matching bond. Until the bond lands the dossier does not exist on-chain.
+2. **Report.** The charity attaches the financial report (at least 30 characters) plus two or three independent public HTTPS evidence URLs. The contract canonicalizes the URL list, rejects duplicates and shared hosts, and stores a SHA-256 prefix of the evidence string as a replay digest. Reports are frozen the moment an audit runs.
+3. **Attest.** Peers register their own opinion of the overhead percentage with a short note. The contract forbids self-attestation and caps the dossier at 24 attestations. Each note is stored with its weight and its epoch so a later blend can reproduce the tally exactly.
+4. **Settle.** Once the objective audit and the attestation tally exist, a blend fuses them at 60% machine / 40% peers into one final 0–1000 efficiency score. That single number drives the ruling (Efficient, Average, Wasteful), the release of matching funds, and every reputation adjustment.
+
+Two further paths are always open after settling: an admin can advance the epoch clock that opens and closes challenge windows, and any wallet can lodge a challenge.
+
+## What the validators actually verify
+
+The objective half of the blend is produced inside GenVM under validator consensus. The leader and each validator independently fetch every stored evidence URL with `gl.nondet.web.get`, treat the fetched pages and the submitted report as untrusted data, and return a strict JSON reading: corroborated, confirmed source count, overhead percentage, a verification summary, and a rationale. The prompt and a greybox filter reject prompt-injection tokens such as `ignore previous` or `<|im_start|>`.
+
+Consensus must agree on corroboration, on whether at least two sources were confirmed, and on the overhead figure within a 10-point tolerance. Corroboration requires at least two independent sources that substantively support the material claims. If the evidence is not corroborated, the contract forces the overhead reading to 100% and `release` refuses the payout outright — a charity cannot be funded on an uncorroborated report no matter how many peers vouch for it.
+
+## The challenge window and the bounty
+
+After a blend, the dossier enters a three-epoch window during which any whistleblower can stake a bond of at least 10% of the matching pool and force a re-audit. If the re-audit overturns the ruling, the challenger is repaid the bond plus a 15% bounty (capped at the matching pool), the charity loses 250 reputation, and the dossier is marked overturned. If the challenge fails, the bond is slashed into the pool and the dossier returns to its blended state so release can proceed.
+
+## Money moves last
+
+Both payout paths are transfer-first. `release` and a successful `resolve_challenge` emit the native GEN transfer before clearing balances, changing final status, or updating aggregate accounting. A failed transfer leaves the dossier or challenge retryable instead of burning the recovery path — the tests in this repo exercise exactly that failure mode.
+
+## Contract surface
+
+`Almsledger` exposes 11 writes (9 public, 2 admin-only) and 9 views.
+
+**Writes**
+
+| Method | Kind | Effect |
+| --- | --- | --- |
+| `register_charity` | write | Enroll a profile at 500/1000 reputation |
+| `fund_matching` | payable | Post the GEN matching bond and open a dossier |
+| `submit_reports` | write | Attach the report and 2–3 independent HTTPS sources |
+| `attest_peer` | write | Sign a reputation-weighted peer opinion |
+| `audit` | write | Run the consensus LLM audit against fetched evidence |
+| `blend_attestations` | write | Fuse 60% LLM / 40% peer tally into the final ruling |
+| `release` | write | Pay matching after the window and corroboration pass |
+| `challenge_dossier` | payable | Stake 10% of matching to force a re-audit |
+| `resolve_challenge` | write | Re-audit; settle bond, bounty, and reputation |
+| `advance_epoch` | write | Admin-only epoch clock |
+| `set_admin` | write | Admin-only keeper rotation |
+
+**Views** — `get_dossier` (full record: scores, ruling, matching, epochs, evidence digest), `get_profile` (reputation and counters), `get_attestation` (opinion, frozen weight, alignment), `get_challenge` (bond, bounty, resolution), `get_pool_balance`, `list_dossiers`, `list_profiles`, `list_dossiers_of`, and `get_counts` (a compact counter string for the dashboard).
+
+## The dashboard as a trust graph
+
+`frontend/` is a React + Vite + TypeScript app with a landing screen and a full ledger view. The hero is the trust graph: nodes are charities sized by reputation, and hairlines run from each attester to the audited cause, thicker with greater reputation weight; aligned edges are colored against misaligned ones after a blend. Around it sit a KPI strip (causes, matching pool, attestations, average reputation, open challenges), a dossier ledger, a per-dossier lifecycle panel, an attestation feed, and a challenge board with a whistleblower lodge form. The wallet connects through RainbowKit's injected-wallet connector, and the wagmi `walletClient` is passed into `contractService.ts` so every write is signer-authorized; reads use a wallet-less `genlayer-js` client.
+
+## On-chain facts
+
+| Item | Value |
+| --- | --- |
+| Chain | GenLayer Studionet, id `61999`, native `GEN` |
+| Contract | `0xA3f3425518dC9BEb8c79073D93f83252cEEC0480` |
+| Deployment tx | `0x73e3bc68008621b5abfb9be3a93cd9b04d2cf61837856d6739fccfd0023d089d` |
+| `register_charity` smoke | `0x7b8a14ef2df505960bac4c58d44528d38f2ee641e165f78f2a0ba760d5e19b41` |
+| `fund_matching` smoke | `0x661df168a0b2791f37eda43eb29f252aecf3ac6b74b8eac25ea8d1f1e6c3762b` |
+| `submit_reports` smoke | `0xb6b16041ee7b760a32176e20094f9158b2ddb30c32a1496e75d4f14ccf1cbd94` |
 
 ## Run locally
 
 ```bash
 cd frontend
 npm install
-npm run dev
-npm run build
+npm run dev       # local dev server
+npm run build     # tsc -b && vite build
+npm run preview   # serve the production build
 ```
 
-The committed `.env` holds the public Studionet config; no secrets are required. Copy `.env.example` to `.env.local` only to override.
+The committed config ships the public Studionet values, so no `.env` is required; copy `.env.example` to `.env.local` only to override.
 
 ## Environment variables
 
-| Name | Required | Description |
-|------|----------|-------------|
-| `VITE_CONTRACT_ADDRESS` | yes | Deployed Almsledger contract on Studionet |
-| `VITE_CHAIN_ID` | yes | GenLayer chain id (61999) |
-| `VITE_RPC_URL` | yes | Studionet JSON-RPC endpoint |
+| Name | Description |
+| --- | --- |
+| `VITE_CONTRACT_ADDRESS` | Deployed `Almsledger` address (Studionet) |
+| `VITE_CHAIN_ID` | GenLayer chain id (`61999`) |
+| `VITE_RPC_URL` | Studionet JSON-RPC endpoint |
 
-## Deploy the contract
+## Verification
 
 ```bash
-npx genlayer deploy --contract backend/ledger-light.py
+PYTHONUTF8=1 genvm-lint check backend/ledger-light.py --json
+python -m pytest tests/direct -q
+cd frontend && npm install && npm run build
 ```
 
-## Contract methods (`Almsledger`)
+The direct tests pin four review paths: evidence sources must be public independent HTTPS hosts, the full lifecycle holds and a simulated release transfer failure stays retryable, a successful challenge pays out retryably before state finalizes, and an uncorroborated audit blocks release while only the admin can advance the epoch. To deploy the contract itself: `npx genlayer deploy --contract backend/ledger-light.py`.
 
-| Method | Type | Description |
-|--------|------|-------------|
-| `register_charity` | write | Create a charity profile (starts at 500/1000 reputation) so it can fund dossiers and attest. |
-| `fund_matching` | payable | Open a dossier by posting a GEN matching bond; returns the new dossier id. |
-| `submit_reports` | write | Attach the report and 2-3 independent public HTTPS evidence URLs. |
-| `attest_peer` | write | A peer charity stakes a reputation-weighted opinion of the dossier's overhead. |
-| `audit` | write | Validators independently fetch external sources, corroborate claims, and agree on the overhead result. |
-| `blend_attestations` | write | Fuse the LLM score with the reputation-weighted attestation tally into the final ruling. |
-| `release` | write | Release matching only after the challenge window and successful external corroboration. |
-| `challenge_dossier` | payable | Stake a bond to force a re-audit of a blended dossier within the challenge window. |
-| `resolve_challenge` | write | Re-audit the dossier and settle bond, bounty, and reputation on the new verdict. |
-| `advance_epoch` | write | Admin advances the epoch clock that opens and closes challenge windows. |
-| `set_admin` | write | Rotate the admin/keeper address. |
-| `get_dossier` | view | Full dossier record: scores, ruling, matching, and lifecycle epochs. |
-| `get_profile` | view | Charity profile: reputation and dossier/attestation counters. |
-| `get_attestation` | view | A single attestation's opinion, frozen weight, and alignment. |
-| `get_challenge` | view | A challenge's bond, bounty, and resolution state. |
-| `get_pool_balance` | view | Total wei held across matching bonds and challenge stakes. |
-| `list_dossiers` | view | All dossier ids. |
-| `list_profiles` | view | All registered charity addresses. |
-| `list_dossiers_of` | view | Dossier ids opened by an address. |
-| `get_counts` | view | Compact counter string for the dashboard. |
+## Known boundaries
+
+- Studionet is a gasless testnet; the deployed ledger is a review artifact, not a custodial donation system.
+- Reputation and verdict thresholds are fixed at deployment; there is no on-chain governance path to tune them.
+- The LLM is only as grounded as the fetched evidence — it sees the report and external sources, not offline audits.
+- The epoch clock and keeper role sit behind one admin address.
+- The challenge board is reconstructed by scanning dense ids from zero, since no `list_challenges` view exists.
 
 ## License
 

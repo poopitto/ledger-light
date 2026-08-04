@@ -1,22 +1,4 @@
 # { "Depends": "py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6" }
-# v0.3.0
-
-"""
-ALMSLEDGER v2 — Reputation-Graph Audit for Charity Financial Reports
-
-Atlas dApp #3. Signature mechanic: an LLM never decides alone. Each charity
-holds an on-chain PROFILE with a reputation_score (0..1000 bps). When a
-dossier is submitted, the LLM produces an OBJECTIVE overhead score from the
-report itself; PEER CHARITIES then attest to (or against) the report, and
-each attestation is weighted by the attester's OWN reputation. The final
-on-chain efficiency_score is a blend of the LLM verdict and the
-reputation-weighted attestation tally. After a CHALLENGE WINDOW, anyone
-(whistleblower) can post a bond and force a re-audit; if the re-audit
-disagrees with the original ruling, the challenger collects a bounty AND the
-charity's reputation drops. Attesters whose opinions align with the eventual
-truth gain reputation; attesters who endorsed the wrong side lose some. The
-result is a self-correcting trust web on top of the financial audit.
-"""
 
 import hashlib
 from dataclasses import dataclass
@@ -24,19 +6,19 @@ from dataclasses import dataclass
 from genlayer import *
 
 
-# ─── Error envelope ──────────────────────────────────────────────────────────
+#  Error envelope 
 ERROR_EXPECTED = "[EXPECTED]"
 ERROR_EXTERNAL = "[EXTERNAL]"
 ERROR_TRANSIENT = "[TRANSIENT]"
 ERROR_LLM = "[LLM_ERROR]"
 
-# ─── Ruling vocabulary (kept for UI stability) ───────────────────────────────
+#  Ruling vocabulary (kept for UI stability) 
 RULING_EFFICIENT = "EFFICIENT"
 RULING_AVERAGE = "AVERAGE"
 RULING_WASTEFUL = "WASTEFUL"
 RULING_OVERTURNED = "OVERTURNED"
 
-# ─── Dossier lifecycle ───────────────────────────────────────────────────────
+#  Dossier lifecycle 
 DOSSIER_FUNDED = u8(0)            # matching bond posted, no report yet
 DOSSIER_REPORTED = u8(1)          # report attached, awaiting attestations / audit
 DOSSIER_AUDITED = u8(2)           # LLM has produced an objective overhead figure
@@ -45,7 +27,7 @@ DOSSIER_RELEASED = u8(4)          # matching funds released to charity
 DOSSIER_CHALLENGED = u8(5)        # in the challenge window with an active dispute
 DOSSIER_OVERTURNED = u8(6)        # challenge succeeded, charity slashed
 
-# ─── Scales ──────────────────────────────────────────────────────────────────
+#  Scales 
 SCORE_MAX = 1000                   # bps for efficiency_score, reputation_score
 OVERHEAD_TOL = 10                  # whole-percentage tolerance on the LLM measure
 ATTESTATION_REP_FLOOR = 100        # minimum rep to even submit an attestation
@@ -92,7 +74,7 @@ FORBIDDEN_TOKENS = (
 )
 
 
-# ─── Pure helpers ────────────────────────────────────────────────────────────
+#  Pure helpers 
 def _sha10(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
 
@@ -235,7 +217,7 @@ class _Payee:
         pass
 
 
-# ─── Storage shapes ──────────────────────────────────────────────────────────
+#  Storage shapes 
 @allow_storage
 @dataclass
 class CharityProfile:
@@ -302,7 +284,7 @@ class Challenge:
     rationale: str
 
 
-# ─── Contract ────────────────────────────────────────────────────────────────
+#  Contract 
 class Almsledger(gl.Contract):
     admin: Address
     current_epoch: u32
@@ -340,7 +322,7 @@ class Almsledger(gl.Contract):
         self.total_released_wei = u256(0)
         self.total_slashed_wei = u256(0)
 
-    # ═══════════════════════ CHARITY REGISTRATION ═════════════════════════
+    #  CHARITY REGISTRATION 
     @gl.public.write
     def register_charity(self, name: str) -> None:
         """A charity registers a profile so it can submit dossiers / attest."""
@@ -366,7 +348,7 @@ class Almsledger(gl.Contract):
             )
         return self.profiles[addr.as_hex]
 
-    # ═══════════════════════ FUND MATCHING + DOSSIER ══════════════════════
+    #  FUND MATCHING + DOSSIER 
     @gl.public.write.payable
     def fund_matching(self, name: str) -> u32:
         addr = gl.message.sender_address
@@ -437,7 +419,7 @@ class Almsledger(gl.Contract):
         dossier.verification_summary = ""
         dossier.status = DOSSIER_REPORTED
 
-    # ════════════════════════ PEER ATTESTATION ════════════════════════════
+    #  PEER ATTESTATION 
     @gl.public.write
     def attest_peer(
         self,
@@ -487,7 +469,7 @@ class Almsledger(gl.Contract):
         self.next_attestation_id = u32(int(aid) + 1)
         return aid
 
-    # ════════════════════════ LLM OBJECTIVE AUDIT ═════════════════════════
+    #  LLM OBJECTIVE AUDIT 
     @gl.public.write
     def audit(self, dossier_id: u32) -> dict:
         """Single LLM pass that gives the objective overhead_pct and rationale."""
@@ -636,7 +618,7 @@ class Almsledger(gl.Contract):
 
         return gl.vm.run_nondet_unsafe(leader_fn, validator_fn)
 
-    # ═══════════════════════ ATTESTATION BLEND ════════════════════════════
+    #  ATTESTATION BLEND 
     @gl.public.write
     def blend_attestations(self, dossier_id: u32) -> dict:
         """Fuse LLM objective score with reputation-weighted attestation tally."""
@@ -721,7 +703,7 @@ class Almsledger(gl.Contract):
             "ruling": dossier.ruling,
         }
 
-    # ════════════════════════ RELEASE / CHALLENGE ═════════════════════════
+    #  RELEASE / CHALLENGE 
     @gl.public.write
     def release(self, dossier_id: u32) -> dict:
         """After challenge window passes, release matching to the charity."""
@@ -756,13 +738,18 @@ class Almsledger(gl.Contract):
         if amount <= 0:
             raise gl.vm.UserError(ERROR_EXPECTED + " no matching to release")
         charity = dossier.charity
+
+        # Perform the chain transfer before finalising the accounting. If the
+        # transfer cannot be accepted by the runtime, this call does not record
+        # the dossier as released and the matching amount remains recoverable.
+        _Payee(charity).emit_transfer(value=u256(amount))
+
         dossier.matching = u256(0)
         dossier.status = DOSSIER_RELEASED
         dossier.released_epoch = u32(int(self.current_epoch))
         self.pool_balance_wei = u256(int(self.pool_balance_wei) - amount)
         self.total_released_wei = u256(int(self.total_released_wei) + amount)
         self.released_count = u32(int(self.released_count) + 1)
-        _Payee(charity).emit_transfer(value=u256(amount))
         return {
             "dossier_id": int(dossier_id),
             "amount_wei": str(amount),
@@ -836,13 +823,19 @@ class Almsledger(gl.Contract):
         )
 
         dossier = self.dossiers[dossier_id]
-        chal.resolved = True
         if overturned:
             # Whistleblower wins: bond is refunded + bounty paid from matching.
             bond = int(chal.bond)
             bounty = (int(dossier.matching) * WHISTLEBLOWER_BOUNTY_BPS) // 10_000
             if bounty > int(dossier.matching):
                 bounty = int(dossier.matching)
+            challenger = chal.challenger
+
+            # Pay first, then finalise state/accounting. A failed payout must
+            # leave the challenge retryable instead of burning the recovery path.
+            _Payee(challenger).emit_transfer(value=u256(bond + bounty))
+
+            chal.resolved = True
             chal.succeeded = True
             chal.bounty_paid = u256(bounty)
             self.pool_balance_wei = u256(
@@ -864,8 +857,6 @@ class Almsledger(gl.Contract):
                 )
                 cp.dossiers_overturned = u32(int(cp.dossiers_overturned) + 1)
 
-            challenger = chal.challenger
-            _Payee(challenger).emit_transfer(value=u256(bond + bounty))
             return {
                 "challenge_id": int(challenge_id),
                 "dossier_id": int(dossier_id),
@@ -876,6 +867,7 @@ class Almsledger(gl.Contract):
             }
         # Challenge failed: bond is slashed into the matching pool.
         bond = int(chal.bond)
+        chal.resolved = True
         chal.succeeded = False
         # Bond stays in pool_balance_wei (already added at challenge time).
         # Re-open the dossier to its previous BLENDED state so release can proceed.
@@ -889,7 +881,7 @@ class Almsledger(gl.Contract):
             "checker_ruling": new_ruling,
         }
 
-    # ═══════════════════════════ ADMIN / KEEPER ═══════════════════════════
+    #  ADMIN / KEEPER 
     @gl.public.write
     def advance_epoch(self) -> int:
         if gl.message.sender_address != self.admin:
@@ -903,7 +895,7 @@ class Almsledger(gl.Contract):
             raise gl.vm.UserError(ERROR_EXPECTED + " only admin can rotate admin")
         self.admin = new_admin
 
-    # ══════════════════════════════ VIEWS ═════════════════════════════════
+    #  VIEWS 
     @gl.public.view
     def get_dossier(self, dossier_id: u32) -> dict:
         if dossier_id not in self.dossiers:
@@ -1013,3 +1005,5 @@ class Almsledger(gl.Contract):
             + str(int(self.current_epoch)) + "||"
             + str(int(self.next_attestation_id))
         )
+
+
